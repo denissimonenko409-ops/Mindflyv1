@@ -75,6 +75,10 @@ header{z-index:5}#home{z-index:4}
 #net{font-size:12px;color:var(--accent);max-width:30vw}.viewer #add,.viewer #link,.viewer #undo,.viewer #redo{display:none}
 @media(max-width:600px){header #export,header #import,header #status{display:none}}
 #share input{width:min(320px,70vw);-webkit-user-select:text;user-select:text}
+#snow{position:fixed;inset:0;pointer-events:none;z-index:9}
+#garland{position:fixed;left:0;right:0;top:env(safe-area-inset-top,0px);display:flex;justify-content:space-around;pointer-events:none;z-index:9;border-top:1px solid #4a5270}
+#garland i{width:7px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 10px 2px var(--c);animation:blink 1.6s ease-in-out infinite}
+@keyframes blink{50%{opacity:.3}}
 </style></head><body>
 <main id="view"><div id="world"><svg id="links"></svg><div id="items"></div><svg id="ink"></svg></div></main>
 <header><button id="burger" aria-label="Панель">☰</button><span id="status">Загрузка…</span><span class="sp"></span>
@@ -332,7 +336,7 @@ view.onpointerup = view.onpointercancel = e => {
     return render();
   }
   if (!o) { if (sel) { sel = null; linking = false; render(); } else if (!a.wasOpen) openMenu(a.start); return; }
-  if (a.check) { remember(); o.done = !o.done; save(); }
+  if (a.check) { remember(); o.done = !o.done; save(); if (o.done) window.confetti?.(e.clientX, e.clientY); }
   const again = sel === o.id; sel = o.id; render();
   if (again && !a.check) nodes.get(o.id)?.querySelector('textarea')?.focus();
 };
@@ -485,7 +489,8 @@ async function home() {
   if (tab === 'settings') {
     const name = el('input'); name.value = meta.user; name.placeholder = 'Ваше имя'; name.oninput = () => { meta.user = name.value; persist(); side(); };
     const grid = el('button', meta.grid ? 'Сетка: включена' : 'Сетка: выключена', '', () => { meta.grid = !meta.grid; document.body.classList.toggle('nogrid', !meta.grid); persist(); home(); });
-    return box.append(el('h1', 'Настройки и профиль'), name, grid, el('p', 'Данные хранятся только в этом браузере.'));
+    const snow = el('button', (meta.winter ?? true) ? 'Зима: включена' : 'Зима: выключена', '', () => { meta.winter = !(meta.winter ?? true); persist(); home(); });
+    return box.append(el('h1', 'Настройки и профиль'), name, grid, snow, el('p', 'Данные хранятся только в этом браузере.'));
   }
   if (tab === 'home') {
     box.innerHTML = BRAIN + '<p>MindFly</p><h1>Добро пожаловать в MindFly</h1><p>Твои мысли. Твоё пространство. Без границ.</p>';
@@ -641,4 +646,124 @@ $('invite').onclick = () => role === 'host' ? host() : say('Приглашает
 const fromLink = () => { const m = location.hash.match(/^#j=([\w-]+)\.(\w+)$/); if (m) setTimeout(() => join(m[1], m[2]), 300); };
 addEventListener('hashchange', fromLink); fromLink();
 </script>
-</body></html>
+<script>// Зима: сугробы, снежки, гирлянда, искры, музыка
+(() => {
+  const cv = document.createElement('canvas'), g = cv.getContext('2d'), lights = document.createElement('div'), W = 6;
+  cv.id = 'snow'; lights.id = 'garland';
+  for (let i = 0; i < 24; i++) { const b = document.createElement('i'); b.style.cssText = `--c:${['#ff6b6b', '#ffd166', '#6ee7a8', '#6fd3ff'][i % 4]};animation-delay:${i % 4 * -.4}s;translate:0 ${i % 2 * 5}px`; lights.append(b); }
+  document.body.append(cv, lights);
+  const on = () => meta.winter ?? !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const flake = (y = Math.random() * innerHeight) => ({ x: Math.random() * innerWidth, y, r: 1.2 + Math.random() * 2.3, v: 30 + Math.random() * 45, f: Math.random() * 7 });
+  const flakes = Array.from({ length: innerWidth < 600 ? 80 : 170 }, () => flake());
+  const piles = new Map(); let floor = new Float32Array(400), caps = [], bits = [], balls = [], held = null, last = 0, scan = 0, prev = { x: 0, y: 0, t: 0 };
+  // все поверхности: низ экрана и верх кнопок/заголовков
+  const surfaces = () => [{ x: 0, y: innerHeight, w: innerWidth, h: floor, max: 90 }, ...caps.map(e => {
+    const r = e.getBoundingClientRect(), n = Math.ceil(r.width / W);
+    if (piles.get(e)?.length !== n) piles.set(e, new Float32Array(n));
+    return { x: r.x, y: r.y + 2, w: r.width, h: piles.get(e), max: 12 };
+  })];
+  function add(s, x, amount) {
+    const i = Math.floor((x - s.x) / W);
+    for (let k = -2; k <= 2; k++) if (s.h[i + k] !== undefined && i + k < s.w / W) s.h[i + k] = Math.min(s.max, s.h[i + k] + amount * (3 - Math.abs(k)) / 9);
+  }
+  // соседние кучки сползают и слипаются в сугроб
+  function settle(h) { for (let i = 0; i < h.length - 1; i++) { const d = h[i] - h[i + 1]; if (Math.abs(d) > 2) { const m = (d - Math.sign(d) * 2) / 3; h[i] -= m; h[i + 1] += m; } } }
+  function scoop(x, y, radius) {
+    let got = 0;
+    for (const s of surfaces()) s.h.forEach((h, i) => {
+      const cx = s.x + i * W + W / 2;
+      if (h > .5 && Math.abs(cx - x) < radius && y > s.y - h - 25 && y < s.y + 15) { got += h; s.h[i] = 0; }
+    });
+    return got;
+  }
+  addEventListener('pointerdown', e => {
+    if (!on() || !e.target.closest?.('#view, #home, #dock') || e.target.closest('button, .item, input')) return;
+    const got = scoop(e.clientX, e.clientY, 45); if (!got) return;
+    e.stopPropagation(); held = { x: e.clientX, y: e.clientY, r: Math.min(34, 6 + Math.sqrt(got) * 1.6), vx: 0, vy: 0, id: e.pointerId };
+  }, true);
+  addEventListener('pointermove', e => {
+    if (!on()) return;
+    const x = e.clientX, y = e.clientY, dt = Math.max(16, e.timeStamp - prev.t) / 1000, vx = (x - prev.x) / dt, vy = (y - prev.y) / dt;
+    prev = { x, y, t: e.timeStamp };
+    if (held && e.pointerId === held.id) { Object.assign(held, { x, y, vx, vy }); held.r = Math.min(40, held.r + scoop(x, y, held.r) * .02); return; }
+    const got = scoop(x, y, 14);
+    for (let i = 0; i < Math.min(12, got / 4); i++) bits.push({ x, y: y - 4, vx: vx * .4 + Math.random() * 120 - 60, vy: -60 - Math.random() * 180, life: 1, c: '#eef6ff', s: 5 });
+    if (e.pointerType === 'mouse' && Math.random() < .4) bits.push({ x, y, vx: Math.random() * 40 - 20, vy: 10, life: .6, c: `hsl(${190 + Math.random() * 90} 90% 80%)`, s: 3 });
+  }, true);
+  const release = e => { if (held && e.pointerId === held.id) { balls.push(held); held = null; } };
+  addEventListener('pointerup', release, true); addEventListener('pointercancel', release, true);
+  window.confetti = (x, y) => { if (on()) for (let i = 0; i < 70; i++) bits.push({ x, y, vx: Math.random() * 400 - 200, vy: -Math.random() * 420, life: 1.6, c: `hsl(${Math.random() * 360} 90% 65%)`, s: 6 }); };
+  addEventListener('click', e => { if (e.target.closest?.('.brain')) confetti(e.clientX, e.clientY); });
+  const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+  function frame(t) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(.05, (t - last) / 1000); last = t;
+    lights.hidden = cv.hidden = !on(); if (cv.hidden) return;
+    if (cv.width !== innerWidth || cv.height !== innerHeight) { cv.width = innerWidth; cv.height = innerHeight; floor = new Float32Array(Math.ceil(innerWidth / W)); }
+    g.clearRect(0, 0, cv.width, cv.height);
+    if (t - scan > 300) {
+      scan = t;
+      caps = [...document.querySelectorAll('button:not(.check), h1, .brand b')].filter(e => {
+        const r = e.getBoundingClientRect(); if (!r.width) return false;
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return top && (e === top || e.contains(top));
+      });
+    }
+    const all = surfaces(); g.fillStyle = '#eef6ff';
+    for (const f of flakes) {
+      const old = f.y; f.y += f.v * dt; const x = f.x + Math.sin(t / 900 + f.f) * 14;
+      const s = all.find(s => x >= s.x && x < s.x + s.w && (() => { const top = s.y - s.h[Math.floor((x - s.x) / W)]; return old <= top && f.y >= top; })());
+      if (s) add(s, x, f.r * 2.2);
+      if (s || f.y > innerHeight) Object.assign(f, flake(-5)); else dot(x, f.y, f.r);
+    }
+    for (const s of all) {
+      settle(s.h); g.beginPath(); g.moveTo(s.x, s.y);
+      const n = Math.ceil(s.w / W);
+      for (let i = 0; i < n; i++) g.lineTo(s.x + i * W + W / 2, s.y - s.h[i]);
+      g.lineTo(s.x + s.w, s.y); g.fill();
+    }
+    for (const b of balls) { b.vy += 900 * dt; b.x += b.vx * dt; b.y += b.vy * dt; }
+    balls = balls.filter(b => {
+      const hit = b.y > innerHeight - 4 || b.x < 0 || b.x > innerWidth;
+      if (hit) for (let i = 0; i < 25; i++) bits.push({ x: Math.min(innerWidth - 2, Math.max(2, b.x)), y: Math.min(b.y, innerHeight - 8), vx: Math.random() * 400 - 200, vy: -Math.random() * 300, life: 1, c: '#eef6ff', s: 5 });
+      return !hit;
+    });
+    for (const b of held ? [...balls, held] : balls) { g.fillStyle = '#eef6ff'; dot(b.x, b.y, b.r); }
+    bits = bits.filter(b => (b.life -= dt) > 0);
+    for (const b of bits) { b.vy += 600 * dt; b.x += b.vx * dt; b.y += b.vy * dt; g.fillStyle = b.c; g.fillRect(b.x, b.y, b.s, b.s); }
+  }
+  requestAnimationFrame(frame);
+
+  // Звук создаётся в браузере, файлы не нужны
+  let ac, timer, mode = 0;
+  const btn = document.createElement('button'), names = ['♫', '♫ Музыка', '♫ Вьюга', '♫ Камин'];
+  btn.textContent = names[0]; btn.ariaLabel = 'Звук'; $('invite').before(btn);
+  function tone(freq, dur, vol, delay = 0) {
+    const o = ac.createOscillator(), a = ac.createGain(), t = ac.currentTime + delay;
+    o.frequency.value = freq; a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(vol, t + Math.min(1, dur / 3)); a.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur);
+  }
+  function noise(type, freq, vol, dur, loop) {
+    const buf = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), a = ac.createGain();
+    src.buffer = buf; src.loop = loop; f.type = type; f.frequency.value = freq; a.gain.value = vol;
+    src.connect(f).connect(a).connect(ac.destination); src.start(); if (!loop) src.stop(ac.currentTime + dur);
+    return f;
+  }
+  btn.onclick = () => {
+    clearInterval(timer); ac?.close(); ac = null; mode = (mode + 1) % 4; btn.textContent = names[mode];
+    if (!mode) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (mode === 1) {
+      let step = 0; const chords = [[220, 261.6, 329.6], [174.6, 220, 261.6], [261.6, 329.6, 392], [196, 246.9, 293.7]];
+      const play = () => { chords[step++ % 4].forEach(f => tone(f, 4.5, .045)); [0, 1, 2].forEach(i => tone([523, 587, 659, 784, 880][Math.random() * 5 | 0], 1.4, .03, i * 1.3 + Math.random() * .4)); };
+      play(); timer = setInterval(play, 4000);
+    } else if (mode === 2) {
+      const f = noise('bandpass', 420, .25, 0, true); timer = setInterval(() => f.frequency.linearRampToValueAtTime(250 + Math.random() * 600, ac.currentTime + 2), 2000);
+    } else {
+      noise('lowpass', 180, .5, 0, true); timer = setInterval(() => Math.random() < .5 && noise('highpass', 1500 + Math.random() * 2000, .12, .02 + Math.random() * .03), 110);
+    }
+  };
+})();
+</script></body></html>
