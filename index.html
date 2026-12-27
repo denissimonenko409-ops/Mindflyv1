@@ -74,6 +74,7 @@ header{z-index:5}#home{z-index:4}
 .guest #status{display:none}
 #net{font-size:12px;color:var(--accent);max-width:30vw}.viewer #add,.viewer #link,.viewer #undo,.viewer #redo{display:none}
 @media(max-width:600px){header #export,header #import,header #status{display:none}}
+#share input{width:min(320px,70vw);-webkit-user-select:text;user-select:text}
 </style></head><body>
 <main id="view"><div id="world"><svg id="links"></svg><div id="items"></div><svg id="ink"></svg></div></main>
 <header><button id="burger" aria-label="Панель">☰</button><span id="status">Загрузка…</span><span class="sp"></span>
@@ -436,12 +437,15 @@ const sorted = () => [...meta.boards].sort((a, b) => b.used - a.used);
 async function leave() { document.activeElement.blur(); await flush(); }
 function reset() { items = []; sel = null; linking = drawing = false; past.length = future.length = 0; nodes.forEach(n => n.remove()); nodes.clear(); menu.hidden = true; }
 async function openBoard(id) {
-  await leave(); stop(); loaded = false; reset();
+  await leave();
+  if (id === boardId && peer) { $('home').hidden = true; document.body.classList.remove('drawer'); return side(); }
+  stop(); loaded = false; reset();
   let data;
   try { data = await Store.load(id); } catch { $('status').textContent = 'Не удалось прочитать доску'; return; }
   boardId = id; items = data?.items || []; Object.assign(cam, { x: 0, y: 0, z: 1 }, data?.cam); loaded = true;
   const m = meta.boards.find(x => x.id === id); m.used = Date.now(); meta.last = id; persist();
   $('home').hidden = true; document.body.classList.remove('drawer'); render(); side();
+  if (m.room) host(true);
 }
 function newBoard() {
   const id = uid(); meta.boards.push({ id, name: 'Доска ' + (meta.boards.length + 1), used: Date.now(), fav: false }); openBoard(id);
@@ -564,7 +568,7 @@ function stop() {
   clearTimeout(retry); peer?.destroy(); peer = null; conns = []; room = null; role = 'host'; shadow.clear();
   others.forEach((c, id) => drop_(id)); document.body.classList.remove('viewer', 'guest'); say(''); $('share').hidden = true;
 }
-function host() {
+function host(quiet) {
   const m = meta.boards.find(x => x.id === boardId);
   if (!m || !window.Peer) return say(window.Peer ? 'Сначала откройте доску' : 'Нет интернета');
   if (!m.room) { m.room = 'mf-' + uid() + uid(); m.ekey = uid(); m.vkey = uid(); persist(); }
@@ -578,20 +582,24 @@ function host() {
       const r = c.metadata?.key === m.ekey ? 'edit' : c.metadata?.key === m.vkey ? 'view' : null;
       c.on('open', () => {
         if (!r) return c.close();
-        c.metadata.role = r; conns.push(c); c.send({ t: 'welcome', role: r, items: shared().map(clean) });
+        c.metadata.role = r; conns.push(c); say('Друзей на доске: ' + conns.length); c.send({ t: 'welcome', role: r, items: shared().map(clean) });
       });
       c.on('data', d => conns.includes(c) && receive(d, c));
-      c.on('close', () => { conns = conns.filter(x => x !== c); if (c.from) { drop_(c.from); send({ t: 'bye', from: c.from }); } });
+      c.on('close', () => { conns = conns.filter(x => x !== c); say('Друзей на доске: ' + conns.length); if (c.from) { drop_(c.from); send({ t: 'bye', from: c.from }); } });
       c.on('data', d => { if (d.from) c.from = d.from; });
     });
   }
+  if (quiet) return;
   const link = k => location.href.split('#')[0] + '#j=' + m.room + '.' + k;
   const box = $('share'); box.hidden = false; box.replaceChildren();
   for (const [label, k] of [['Ссылка: может рисовать', m.ekey], ['Ссылка: только смотреть', m.vkey]]) {
     box.append(el('button', label, '', async () => {
       const url = link(k);
-      try { if (navigator.share) await navigator.share({ url }); else { await navigator.clipboard.writeText(url); say('Ссылка скопирована'); } }
-      catch { const i = el('input'); i.value = url; box.append(i); i.select(); }
+      if (navigator.share && matchMedia('(pointer:coarse)').matches) { try { return await navigator.share({ url }); } catch (e) { if (e.name === 'AbortError') return; } }
+      const i = box.querySelector('input') || box.appendChild(el('input'));
+      i.value = url; i.readOnly = true; i.select();
+      try { await navigator.clipboard.writeText(url); say('Ссылка скопирована ✓'); }
+      catch { say('Нажмите Ctrl+C, чтобы скопировать'); }
     }));
   }
   box.append(el('button', 'Закрыть', '', () => box.hidden = true));
